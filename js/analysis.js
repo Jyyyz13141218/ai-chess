@@ -1,12 +1,16 @@
 // 复盘分析核心：引擎逐步评估 → 胜率损失分级 → 程序化提取“事实”（供 AI 解释，避免胡说）
 import { Chess } from '../vendor/chess.js';
 import { parseClocks } from './importers.js';
+import { loadOpeningBook, bookFlags } from './openings.js';
 
 export const PIECE_VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 export const PIECE_NAME = { p: '兵', n: '马', b: '象', r: '车', q: '后', k: '王' };
 export const SIDE = { w: '白方', b: '黑方' };
 
 export const CLS = {
+  book: { label: '谱招', icon: 'book', color: '#7db9e8' },
+  brilliant: { label: '妙手', icon: '!!', color: '#69d5d0' },
+  great: { label: '好棋', icon: '!', color: '#75c6a0' },
   best: { label: '最佳着', icon: '★', color: '#7bc043' },
   excellent: { label: '好棋', icon: '✓', color: '#8fbf5a' },
   good: { label: '正常', icon: '•', color: '#9aa4b2' },
@@ -144,7 +148,7 @@ function parseTC(tc) {
 }
 
 function computeMove(i, ctx) {
-  const { hist, fens, positions, clocks, tc } = ctx;
+  const { hist, fens, positions, clocks, tc, bookMoves } = ctx;
   const m = hist[i];
   const color = m.color;
   const P0 = positions[i];
@@ -158,13 +162,16 @@ function computeMove(i, ctx) {
   const playedUci = m.from + m.to + (m.promotion || '');
   const bestUci = P0.pv[0];
   const isBest = playedUci === bestUci;
+  const isBook = !!bookMoves?.[i];
   const loss = isBest ? 0 : Math.max(0, win0 - win1);
+  const isMate = !!P1.mate && P1.mate.n === 0;
+  const bookLabel = isBook && loss < 15 && !isMate;
   let cls;
-  if (isBest) cls = 'best';
-  else if (loss < 2) cls = 'excellent';
-  else if (loss < 5) cls = 'good';
-  else if (loss < 10) cls = 'inaccuracy';
-  else if (loss < 20) cls = 'mistake';
+  if (bookLabel) cls = 'book';
+  else if (isBest) cls = 'best';
+  else if (loss < 8) cls = 'good';
+  else if (loss < 15) cls = 'inaccuracy';
+  else if (loss < 25) cls = 'mistake';
   else cls = 'blunder';
 
   const bestLine = pvToSan(fenBefore, P0.pv, 8);
@@ -176,6 +183,11 @@ function computeMove(i, ctx) {
   };
   const playedDelta = settle(replyLine, fenAfter) - matBefore;
   const bestDelta = settle(bestLine, fenBefore) - matBefore;
+  if (!bookLabel && isBest) {
+    const sacrificeTaken = replyLine[0]?.captured === m.piece && replyLine[0]?.to === m.to && PIECE_VAL[m.piece] >= 3;
+    if (sacrificeTaken && playedDelta <= -2 && win1 >= 65) cls = 'brilliant';
+    else if (isMate || (win0 < 80 && playedDelta >= 2 && (m.captured || m.san.includes('+')))) cls = 'great';
+  }
 
   const fullmove = +fenBefore.split(' ')[5] || Math.floor(i / 2) + 1;
   const phase = phaseOf(fenBefore, fullmove);
@@ -195,7 +207,7 @@ function computeMove(i, ctx) {
   const matedBy = P1.mate && P1.mate.by !== color;
   const hadMate = P0.mate && P0.mate.by === color;
   const stillMate = P1.mate && P1.mate.by === color;
-  if (!isBest && loss >= 5) {
+  if (!bookLabel && !isBest && loss >= 8) {
     if (matedBy) tags.push('allowed_mate');
     if (hadMate && !stillMate) tags.push('missed_mate');
     if (playedDelta <= -2 && playedDelta < bestDelta - 1) tags.push('hung');
@@ -204,7 +216,7 @@ function computeMove(i, ctx) {
     if (left != null && tc && left < Math.max(20, tc.base * 0.1)) tags.push('time');
   }
   let tag = null;
-  if (loss >= 10) {
+  if (!bookLabel && loss >= 15) {
     tag = ['allowed_mate', 'missed_mate', 'hung', 'missed_win', 'squandered'].find((t) => tags.includes(t));
     if (!tag) tag = phase === 'opening' ? 'opening' : phase === 'endgame' ? 'endgame' : 'positional';
   }
@@ -222,6 +234,7 @@ function computeMove(i, ctx) {
     to: m.to,
     captured: m.captured || null,
     cls,
+    isBook,
     loss: +loss.toFixed(1),
     win0: +win0.toFixed(1),
     win1: +win1.toFixed(1),
@@ -242,7 +255,7 @@ function computeMove(i, ctx) {
     left,
     evalBefore: sfx(P0),
     evalAfter: sfx(P1),
-    isMate: !!P1.mate && P1.mate.n === 0,
+    isMate,
   };
 }
 
@@ -254,7 +267,7 @@ export function accuracyOf(moves, color) {
 }
 
 export function countsOf(moves, color) {
-  const c = { best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 };
+  const c = { book: 0, brilliant: 0, great: 0, best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 };
   moves.filter((m) => m.color === color).forEach((m) => c[m.cls]++);
   return c;
 }
@@ -266,12 +279,15 @@ export async function analyzeGame(game, engine, { depth = 14, onProgress, isCanc
   const fens = [hist[0].before, ...hist.map((m) => m.after)];
   const clocks = parseClocks(game.pgn);
   const tc = parseTC(game.timeControl);
+  const book = await loadOpeningBook().catch(() => null);
+  const bookMoves = bookFlags(book, hist.map((move) => move.san));
   const positions = [];
   const moves = [];
-  const ctx = { hist, fens, positions, clocks, tc };
+  const ctx = { hist, fens, positions, clocks, tc, bookMoves };
   await engine.newGame();
   const build = (done) => ({
     id: game.id,
+    version: 3,
     depth,
     fens,
     positions,
@@ -295,10 +311,41 @@ export async function analyzeGame(game, engine, { depth = 14, onProgress, isCanc
 
 export function criticalMoves(analysis, color, n = 3) {
   return analysis.moves
-    .filter((m) => (!color || m.color === color) && m.loss >= 10)
+    .filter((m) => (!color || m.color === color) && (m.cls === 'mistake' || m.cls === 'blunder'))
     .sort((a, b) => b.loss - a.loss)
     .slice(0, n)
     .sort((a, b) => a.i - b.i);
+}
+
+export function focusMoves(analysis, color, n = 4) {
+  const mine = analysis.moves.filter((move) => !color || move.color === color);
+  const errors = [...mine]
+    .filter((move) => move.cls === 'mistake' || move.cls === 'blunder')
+    .sort((a, b) => b.loss - a.loss)
+    .slice(0, Math.min(3, n));
+  const good = mine.find((move) => move.cls === 'brilliant') || mine.find((move) => move.cls === 'great');
+  const picks = [...errors];
+  if (good && picks.length < n) picks.push(good);
+  if (!picks.length) picks.push(...[...mine].filter((move) => !move.isBook).sort((a, b) => b.loss - a.loss).slice(0, 2));
+  return picks.sort((a, b) => a.i - b.i);
+}
+
+export async function upgradeAnalysis(game, analysis) {
+  if (!analysis?.done || analysis.version >= 3 || !analysis.positions?.length) return analysis;
+  const book = await loadOpeningBook().catch(() => null);
+  if (!book) return analysis;
+  const chess = new Chess();
+  chess.loadPgn(game.pgn);
+  const hist = chess.history({ verbose: true });
+  const fens = [hist[0]?.before || new Chess().fen(), ...hist.map((move) => move.after)];
+  if (analysis.positions.length !== fens.length) return analysis;
+  const ctx = {
+    hist, fens, positions: analysis.positions,
+    clocks: parseClocks(game.pgn), tc: parseTC(game.timeControl),
+    bookMoves: bookFlags(book, hist.map((move) => move.san)),
+  };
+  const moves = hist.map((_, i) => computeMove(i, ctx));
+  return { ...analysis, version: 3, moves, acc: { w: accuracyOf(moves, 'w'), b: accuracyOf(moves, 'b') } };
 }
 
 export function pieceListText(fen) {

@@ -59,7 +59,7 @@ function computeStats(games) {
       if (ph) {
         ph.moves++;
         ph.loss += m.loss;
-        if (m.loss >= 10) ph.errs++;
+        if (m.cls === 'mistake' || m.cls === 'blunder') ph.errs++;
       }
 
       if (m.tag) {
@@ -234,7 +234,7 @@ export async function renderStats(root) {
                       )
                       .join('')}
                   </div>`
-                : `<p class="muted">目前没有胜率损失 ≥ 10% 的严重错误，继续保持！</p>`
+                : `<p class="muted">目前没有明显的严重错误，继续保持！</p>`
             }
           </section>
 

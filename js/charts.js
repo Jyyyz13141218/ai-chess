@@ -15,7 +15,7 @@ export function evalGraph(el, { wins, total, moves, cur, onSelect }) {
     line = 'M' + pts.map((p) => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' L');
     area = `${line} L${pts[pts.length - 1][0].toFixed(1)},${H} L${pts[0][0].toFixed(1)},${H} Z`;
   }
-  const colors = { mistake: '#f08a3c', blunder: '#e5484d', inaccuracy: '#e8c547' };
+  const colors = { brilliant: '#69d5d0', great: '#75c6a0', mistake: '#f08a3c', blunder: '#e5484d', inaccuracy: '#e8c547' };
   const dots = (moves || [])
     .map((m, i) => {
       const c = colors[m.cls];

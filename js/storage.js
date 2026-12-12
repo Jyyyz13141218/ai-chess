@@ -51,11 +51,10 @@ const DEFAULTS = {
   apiKey: '',
   model: 'deepseek-chat',
   depth: 14,
-  chesscomUser: '',
   lichessUser: '',
   autoExplain: true,
   boardTheme: 'green',
-  lastPlatform: 'chesscom',
+  lastPlatform: 'lichess',
 };
 
 export const settings = {

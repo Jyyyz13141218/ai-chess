@@ -85,10 +85,6 @@ export async function renderSettings(root) {
             <h3>默认棋手账号</h3>
             <div class="two-col-fields">
               <div class="field">
-                <label for="ccUser">chess.com 用户名</label>
-                <input id="ccUser" type="text" placeholder="你的 chess.com 用户名" value="${esc(cfg.chesscomUser)}">
-              </div>
-              <div class="field">
                 <label for="liUser">Lichess 用户名</label>
                 <input id="liUser" type="text" placeholder="你的 Lichess 用户名" value="${esc(cfg.lichessUser)}">
               </div>
@@ -136,7 +132,6 @@ export async function renderSettings(root) {
         model: $('#modelSel', root).value,
         depth: +$('#depthRange', root).value,
         autoExplain: $('#autoExplain', root).checked,
-        chesscomUser: $('#ccUser', root).value.trim(),
         lichessUser: $('#liUser', root).value.trim(),
       });
     };

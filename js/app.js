@@ -6,6 +6,8 @@ import { renderHome } from './home.js';
 import { renderReview } from './review.js';
 import { renderStats } from './stats.js';
 import { renderSettings } from './settings.js';
+import { renderNotation } from './notation.js';
+import { upgradeAnalysis } from './analysis.js';
 
 let cleanup = null;
 
@@ -46,6 +48,9 @@ async function route() {
   } else if (path === '/settings') {
     nav = 'settings';
     cleanup = await renderSettings(app);
+  } else if (path === '/notation') {
+    nav = 'notation';
+    cleanup = await renderNotation(app);
   } else {
     nav = 'home';
     cleanup = await renderHome(app);
@@ -58,10 +63,14 @@ async function boot() {
   const cfg = settings.get();
   document.body.dataset.board = cfg.boardTheme || 'green';
   try {
-    const list = await db.all('analyses');
-    list.forEach((a) => {
-      S.analyses[a.id] = a;
-    });
+    const [list, games] = await Promise.all([db.all('analyses'), db.all('games')]);
+    const byId = new Map(games.map((game) => [game.id, game]));
+    for (const analysis of list) {
+      const game = byId.get(analysis.id);
+      const updated = game ? await upgradeAnalysis(game, analysis) : analysis;
+      S.analyses[updated.id] = updated;
+      if (updated !== analysis) await db.put('analyses', updated);
+    }
   } catch (e) {
     console.error('IndexedDB load error:', e);
   }

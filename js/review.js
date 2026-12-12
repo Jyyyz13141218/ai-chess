@@ -2,7 +2,7 @@
 import { Chess } from '../vendor/chess.js';
 import { renderBoard } from './board.js';
 import { evalGraph } from './charts.js';
-import { CLS, TAGS, SIDE, PHASE_NAME, winPct, countsOf, criticalMoves } from './analysis.js';
+import { CLS, TAGS, SIDE, PHASE_NAME, winPct, countsOf, focusMoves } from './analysis.js';
 import { explainMessages, chatMessages, summaryMessages, streamChat } from './ai.js';
 import { db, settings } from './storage.js';
 import { Q, enqueue, isQueued } from './queue.js';
@@ -108,7 +108,7 @@ export async function renderReview(root, gameId, initPly = null) {
     const mi = cur - 1;
     const m = an.moves[mi];
     if (!m || an.explanations?.[mi] || streaming.explain === mi) return;
-    if (m.cls === 'blunder' || m.cls === 'mistake') {
+    if ((m.cls === 'blunder' || m.cls === 'mistake') && focusMoves(an, game.userColor).some((move) => move.i === mi)) {
       runExplain(mi);
     }
   }
@@ -344,10 +344,10 @@ export async function renderReview(root, gameId, initPly = null) {
     } else if (an && cur > 0 && an.moves[cur - 1]) {
       const m = an.moves[cur - 1];
       const info = CLS[m.cls];
-      if (m.cls !== 'good') {
+      if (['book', 'brilliant', 'great', 'inaccuracy', 'mistake', 'blunder'].includes(m.cls)) {
         badge = { square: m.to, icon: info.icon, color: info.color, title: `${info.label}（胜率 -${m.loss}%）` };
       }
-      if (m.bestUci && m.cls !== 'best' && m.loss >= 5) {
+      if (m.bestUci && (m.cls === 'inaccuracy' || m.cls === 'mistake' || m.cls === 'blunder')) {
         arrows.push({ from: m.bestUci.slice(0, 2), to: m.bestUci.slice(2, 4), color: '#7bc043', opacity: 0.88 });
       }
     }
@@ -460,7 +460,7 @@ export async function renderReview(root, gameId, initPly = null) {
     });
 
     // 关键错误快捷跳转
-    const crits = an ? criticalMoves(an, game.userColor, 4) : [];
+    const crits = an ? focusMoves(an, game.userColor, 4) : [];
     $('#critPills', root).innerHTML = crits.length
       ? crits
           .map(
@@ -469,7 +469,7 @@ export async function renderReview(root, gameId, initPly = null) {
           )
           .join('')
       : an?.done
-      ? `<span class="muted xs">无重大失误</span>`
+      ? `<span class="muted xs">暂无重点步</span>`
       : '';
     $$('.cpill', root).forEach((b) => b.addEventListener('click', () => setPly(+b.dataset.ply, true)));
 
@@ -505,7 +505,7 @@ export async function renderReview(root, gameId, initPly = null) {
         const ply = idx + 1;
         const m = an?.moves?.[idx];
         const info = m ? CLS[m.cls] : null;
-        const badge = info && m.cls !== 'good' ? `<i class="mv-ic" style="color:${info.color}">${info.icon}</i>` : '';
+        const badge = info && ['book', 'brilliant', 'great', 'inaccuracy', 'mistake', 'blunder'].includes(m.cls) ? `<i class="mv-ic" style="color:${info.color}">${info.icon}</i>` : '';
         return `<button class="mv-cell ${cur === ply ? 'active' : ''} ${m ? 'cls-' + m.cls : ''}" data-ply="${ply}">${esc(baseHist[idx].san)}${badge}</button>`;
       };
       rows += `<div class="mv-row"><span class="mv-no">${num}.</span>${cell(i)}${cell(i + 1)}</div>`;
@@ -532,7 +532,7 @@ export async function renderReview(root, gameId, initPly = null) {
       }
       const cw = countsOf(an.moves, 'w');
       const cb = countsOf(an.moves, 'b');
-      const crits = criticalMoves(an, game.userColor, 3);
+      const crits = focusMoves(an, game.userColor, 4);
       body.innerHTML = `
         <div class="sum-wrap">
           <div class="sum-acc-grid">
@@ -540,7 +540,9 @@ export async function renderReview(root, gameId, initPly = null) {
               <div class="sa-top"><i class="sq-dot w"></i> ${esc(game.white)}</div>
               <div class="sa-val">${an.acc.w}<span>%</span></div>
               <div class="sa-counts">
-                <span style="color:#7bc043">★ ${cw.best}</span>
+                <span style="color:#7db9e8">book ${cw.book}</span>
+                <span style="color:#69d5d0">!! ${cw.brilliant}</span>
+                <span style="color:#75c6a0">! ${cw.great}</span>
                 <span style="color:#e8c547">?! ${cw.inaccuracy}</span>
                 <span style="color:#f08a3c">? ${cw.mistake}</span>
                 <span style="color:#e5484d">?? ${cw.blunder}</span>
@@ -550,7 +552,9 @@ export async function renderReview(root, gameId, initPly = null) {
               <div class="sa-top"><i class="sq-dot b"></i> ${esc(game.black)}</div>
               <div class="sa-val">${an.acc.b}<span>%</span></div>
               <div class="sa-counts">
-                <span style="color:#7bc043">★ ${cb.best}</span>
+                <span style="color:#7db9e8">book ${cb.book}</span>
+                <span style="color:#69d5d0">!! ${cb.brilliant}</span>
+                <span style="color:#75c6a0">! ${cb.great}</span>
                 <span style="color:#e8c547">?! ${cb.inaccuracy}</span>
                 <span style="color:#f08a3c">? ${cb.mistake}</span>
                 <span style="color:#e5484d">?? ${cb.blunder}</span>
@@ -560,7 +564,7 @@ export async function renderReview(root, gameId, initPly = null) {
 
           <div class="sum-block">
             <div class="sb-head">
-              <h4>关键失误（点击跳转棋盘）</h4>
+              <h4>本局重点步（点击跳转棋盘）</h4>
             </div>
             ${
               crits.length
@@ -571,12 +575,12 @@ export async function renderReview(root, gameId, initPly = null) {
                     <span class="ci-badge" style="background:${CLS[m.cls].color}">${CLS[m.cls].icon}</span>
                     <div class="ci-main">
                       <div><b>第 ${m.moveNo} 回合 · ${SIDE[m.color]} ${esc(m.san)}</b> <small>胜率 ${m.win0}% → ${m.win1}%</small></div>
-                      <div class="ci-sub">推荐 <code>${esc(m.bestSan || '-')}</code>${m.tag ? ' · ' + TAGS[m.tag] : ''}</div>
+                      <div class="ci-sub">${m.uci === m.bestUci ? '引擎首选' : `推荐 <code>${esc(m.bestSan || '-')}</code>`}${m.tag ? ' · ' + TAGS[m.tag] : ''}</div>
                     </div>
                   </button>`
                     )
                     .join('')}</div>`
-                : `<p class="muted">本局没有胜率损失 ≥ 10% 的严重失误，表现很稳！</p>`
+                : `<p class="muted">本局没有明显需要单独讲解的重点步。</p>`
             }
           </div>
 
@@ -611,7 +615,7 @@ export async function renderReview(root, gameId, initPly = null) {
 
     // 单步精讲
     if (cur === 0) {
-      const crits = an ? criticalMoves(an, game.userColor, 3) : [];
+      const crits = an ? focusMoves(an, game.userColor, 4) : [];
       body.innerHTML = `
         <div class="coach-empty">
           <img src="assets/pieces/wN.svg" alt="" class="ce-ic">
@@ -679,7 +683,7 @@ export async function renderReview(root, gameId, initPly = null) {
 
         <div class="pv-box">
           ${
-            m.cls !== 'best' && bestLabels.length
+            m.uci !== m.bestUci && bestLabels.length
               ? `<div class="pv-line">
                   <span class="pv-lbl best">推荐变化</span>
                   <div class="pv-chips">${bestLabels
@@ -694,7 +698,7 @@ export async function renderReview(root, gameId, initPly = null) {
           ${
             replyLabels.length
               ? `<div class="pv-line">
-                  <span class="pv-lbl reply">${m.cls === 'best' ? '后续主变' : '对方应对'}</span>
+                  <span class="pv-lbl reply">${m.uci === m.bestUci ? '后续主变' : '对方应对'}</span>
                   <div class="pv-chips">${replyLabels
                     .map(
                       (lab, idx) =>
@@ -726,7 +730,7 @@ export async function renderReview(root, gameId, initPly = null) {
                 ? `<span class="muted">AI 教练正在结合引擎事实分析局面…</span><span class="cursor"></span>`
                 : !cfg.apiKey
                 ? `<p class="muted">配置 DeepSeek API Key 后，即可基于上方引擎事实用中文精准讲解这一步。<a href="#/settings">去设置 →</a></p>`
-                : `<p class="muted">点击「解读这一步」，AI 将严格依据引擎给出的主变与子力事实，解释${m.cls === 'best' ? '这步好在哪里' : '为什么错以及该怎么想'}。</p>`
+                : `<p class="muted">${focusMoves(an, game.userColor).some((move) => move.i === mi) ? '这是本局重点步。' : '这步未入选本局重点讲解；如有疑问仍可手动解读。'}点击「解读这一步」，AI 会依据引擎主变与局面事实作答。</p>`
             }
           </div>
         </div>
@@ -745,7 +749,7 @@ export async function renderReview(root, gameId, initPly = null) {
                     })
                     .join('')
                 : `<div class="quick-qs">
-                    <button class="qq" data-q="为什么推荐 ${esc(m.bestSan || '这步')} 而不是我走的 ${esc(m.san)}？">为什么推荐 ${esc(m.bestSan || '这步')}？</button>
+                    <button class="qq" data-q="${m.uci === m.bestUci ? '这步具体好在哪里？' : `为什么推荐 ${esc(m.bestSan || '这步')} 而不是我走的 ${esc(m.san)}？`}">${m.uci === m.bestUci ? '这步好在哪里？' : `为什么推荐 ${esc(m.bestSan || '这步')}？`}</button>
                     <button class="qq" data-q="实战中我应该怎么提前发现这个战术或威胁？">怎么提前发现？</button>
                     <button class="qq" data-q="能用更通俗的话再讲一遍吗？">更通俗讲一遍</button>
                   </div>`
@@ -799,7 +803,7 @@ export async function renderReview(root, gameId, initPly = null) {
   $('#btnNextErr', root).addEventListener('click', () => {
     const an = getAnalysis();
     if (!an?.moves?.length) return toast('等待引擎分析…');
-    const errs = an.moves.filter((m) => (!game.userColor || m.color === game.userColor) && m.loss >= 10);
+    const errs = an.moves.filter((m) => (!game.userColor || m.color === game.userColor) && (m.cls === 'mistake' || m.cls === 'blunder'));
     if (!errs.length) return toast('本局没有找到严重失误');
     const next = errs.find((m) => m.ply > cur) || errs[0];
     tab = 'move';

@@ -1,5 +1,5 @@
 // 首页：导入对局（chess.com / Lichess / PGN）+ 对局列表
-import { fetchChessCom, fetchLichess, fromPGN } from './importers.js';
+import { fetchLichess, fromPGN } from './importers.js';
 import { db, settings } from './storage.js';
 import { S, $, $$, esc, toast, fmtDate, TC_NAME, SRC_NAME, outcome, OUT_NAME } from './util.js';
 import { Q, enqueue, isQueued, cancel } from './queue.js';
@@ -20,7 +20,7 @@ export const SAMPLE_PGN = `[Event "示例对局 · 意大利开局实战"]
 1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d3 d6 6. O-O O-O 7. Bb3 Bg4 8. h3 Bh5 9. Nbd2 Qd7 10. Re1 Rad8 11. Nf1 d5 12. exd5 Nxd5 13. Ng3 Bg6 14. Nxe5 Nxe5 15. Rxe5 c6 16. d4 Bd6 17. Re1 Bxg3 18. fxg3 Rfe8 19. Rxe8+ Rxe8 20. Bd2 Qe6 21. Qf3 Qe2 22. Qxe2 Rxe2 23. Rd1 Ne3 24. Bxe3 Rxe3 25. Kf2 Re7 26. d5 cxd5 27. Rxd5 Kf8 28. Rd8+ Re8 29. Rd7 Re7 30. Rd8+ Re8 31. Rxe8+ Kxe8 32. Ke3 Ke7 33. Kd4 Kd6 34. c4 f6 35. c5+ Kc6 36. Ba4+ Kc7 37. b4 Bf7 38. a3 Be6 39. Bc2 h6 40. Be4 Bd7 41. g4 a6 42. Bf5 Bc6 43. Be4 Bd7 44. Kd5 Bc6+ 45. Kd4 Bd7 46. Bf5 Bc6 47. g3 Bg2 48. h4 Bf3 49. Ke3 Bd5 50. Kd4 Bf3 51. Be4 Bxg4 52. a4 Bd7 53. a5 Bb5 54. Kd5 Bc6+ 55. Kd4 Bb5 56. Bf5 Bc6 57. Bg6 Kd7 58. Bf5+ Kc7 59. Bg6 Kd7 60. Bf5+ Ke7 61. Bc8 Kd8 62. Bf5 Ke7 63. g4 Kf7 64. h5 Ke7 65. Be4 Kd7 66. Bxc6+ Kxc6 67. Kc4 Kd7 68. Kd5 Kc7 69. b5 axb5 70. c6 bxc6+ 71. Kc5 Kb7 72. a6+ Kxa6 73. Kxc6 b4 74. Kd6 b3 75. Ke7 b2 76. Kf7 b1=Q 77. Kxg7 Qh7+ 78. Kxh7 1-0`;
 
 let state = {
-  platform: 'chesscom',
+  platform: 'lichess',
   loading: false,
   filter: 'all', // all | analyzed | unanalyzed
   games: [],
@@ -29,12 +29,12 @@ let state = {
 
 export async function renderHome(root) {
   const cfg = settings.get();
-  state.platform = cfg.lastPlatform || 'chesscom';
+  state.platform = 'lichess';
   state.games = (await db.all('games')).sort((a, b) => (b.date || 0) - (a.date || 0));
 
   const paint = () => {
     const cfgNow = settings.get();
-    const userVal = state.platform === 'chesscom' ? cfgNow.chesscomUser : cfgNow.lichessUser;
+    const userVal = cfgNow.lichessUser;
     const filtered = state.games.filter((g) => {
       const done = !!S.analyses[g.id]?.done;
       if (state.filter === 'analyzed') return done;
@@ -49,9 +49,9 @@ export async function renderHome(root) {
         <section class="hero card">
           <div class="hero-head">
             <div>
-              <div class="eyebrow">STOCKFISH 引擎 + DEEPSEEK 精准讲解</div>
+              <div class="eyebrow">STOCKFISH 引擎 + DEEPSEEK 中文讲解</div>
               <h1>把每一盘棋，变成你的涨分阶梯</h1>
-              <p class="sub">导入 chess.com 或 Lichess 对局，浏览器本地引擎逐着评估，AI 严格基于引擎事实用中文讲透每一步失误。</p>
+              <p class="sub">导入 Lichess 对局或粘贴 PGN，浏览器本地引擎评估，重点讲清一盘棋里最值得复盘的几步。</p>
             </div>
             ${
               noKey
@@ -65,8 +65,7 @@ export async function renderHome(root) {
 
           <div class="import-box">
             <div class="seg-tabs" role="tablist">
-              <button class="seg ${state.platform === 'chesscom' ? 'active' : ''}" data-plat="chesscom">chess.com</button>
-              <button class="seg ${state.platform === 'lichess' ? 'active' : ''}" data-plat="lichess">Lichess</button>
+              <button class="seg ${!state.showPgn ? 'active' : ''}" data-plat="lichess">Lichess</button>
               <button class="seg ${state.showPgn ? 'active' : ''}" data-plat="pgn">粘贴 PGN</button>
             </div>
 
@@ -82,7 +81,7 @@ export async function renderHome(root) {
                 : `<form id="fetchForm" class="fetch-row">
                     <div class="input-wrap">
                       <input id="userInput" type="text" autocomplete="off"
-                        placeholder="输入 ${state.platform === 'chesscom' ? 'chess.com' : 'Lichess'} 用户名（例如 hikaru）"
+                        placeholder="输入 Lichess 用户名"
                         value="${esc(userVal)}">
                     </div>
                     <button id="fetchBtn" class="btn primary" type="submit" ${state.loading ? 'disabled' : ''}>
@@ -119,7 +118,7 @@ export async function renderHome(root) {
               ? `<div class="empty card">
                   <img src="assets/pieces/wQ.svg" alt="" class="empty-ic">
                   <h3>${state.games.length ? '该筛选下暂无对局' : '还没有导入对局'}</h3>
-                  <p>${state.games.length ? '试试切换筛选条件。' : '在上方输入你的 chess.com 或 Lichess 用户名，或者点击「体验示例对局」立即试玩。'}</p>
+                  <p>${state.games.length ? '试试切换筛选条件。' : '在上方输入 Lichess 用户名，或者点击「体验示例对局」立即试玩。'}</p>
                 </div>`
               : `<div class="game-list">${filtered.map(gameRow).join('')}</div>`
           }
@@ -225,9 +224,8 @@ export async function renderHome(root) {
         state.loading = true;
         paint();
         try {
-          if (state.platform === 'chesscom') settings.set({ chesscomUser: u });
-          else settings.set({ lichessUser: u });
-          const list = state.platform === 'chesscom' ? await fetchChessCom(u, 30) : await fetchLichess(u, 30);
+          settings.set({ lichessUser: u });
+          const list = await fetchLichess(u, 30);
           if (!list.length) {
             toast('未找到标准国际象棋对局');
           } else {
@@ -249,7 +247,7 @@ export async function renderHome(root) {
       sampleBtn.addEventListener('click', async () => {
         const g = fromPGN(SAMPLE_PGN, 'DemoPlayer');
         g.id = 'sample_italian_1';
-        g.source = 'chesscom';
+        g.source = 'pgn';
         await db.put('games', g);
         state.games = (await db.all('games')).sort((a, b) => (b.date || 0) - (a.date || 0));
         toast('已导入示例对局，正在进入复盘…');

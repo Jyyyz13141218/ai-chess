@@ -6,8 +6,8 @@ export const SYSTEM_PROMPT = `你是一位耐心、严谨的国际象棋教练�
 1. 你不能自己下棋或计算变化。所有走法、评估、子力数据都来自下面的【引擎事实】，只能引用其中出现过的走法（用标准代数记谱 SAN，如 Nf3、Bxf7+），绝不编造变化、不编造“威胁”。
 2. 讲解必须针对这个具体局面：点名具体的棋子和格子（如“你的 c3 马”“f7 兵”），说明具体发生了什么（谁攻击了谁、谁没有保护、哪步将军/吃子）。禁止“要注意子力活跃”“要控制中心”这类放之四海皆准的空话，除非事实直接支持。
 3. 如果事实不足以解释，直接说“引擎没有给出更多信息”，不要猜。
-4. 语言通俗，少用术语；用到术语（如“牵制”“抽将”）时用括号简短解释一次。
-5. 评分是引擎给出的；“胜率”是引擎评分换算出的获胜概率，用来说明局面好坏，不要再重新计算。`;
+4. 像一位真人教练一样自然地说话，不要每次套同一组标题。语言通俗，少用术语；用到术语（如“牵制”“抽将”）时用括号简短解释一次。
+5. 评分是引擎给出的；“胜率”是引擎评分换算出的获胜概率，用来说明局面好坏，不要再重新计算。开局谱招只表示数据库收录，不代表引擎首选。`;
 
 const SAN_FIX = (s) => s;
 
@@ -36,10 +36,11 @@ export function moveFacts(game, analysis, mi) {
   lines.push(`走棋前子力（兵1马象3车5后9）：白 ${mat.w} / 黑 ${mat.b}`);
   lines.push(`实际走的棋：${m.san}${m.captured ? `（吃掉了对方的${nm(m.captured)}）` : ''}`);
   lines.push(`引擎评价：走前 ${SIDE[m.color]}胜率 ${m.win0}%（评分 ${m.evalBefore}）→ 走后 ${SIDE[m.color]}胜率 ${m.win1}%（评分 ${m.evalAfter}），胜率损失 ${m.loss}%，程序分级：${CLS[m.cls].label}`);
-  if (m.cls !== 'best' && m.bestSan) {
+  if (m.isBook) lines.push('Lichess 开局库收录了这步作为谱招；谱招不一定是当前引擎首选。');
+  if (m.uci !== m.bestUci && m.bestSan) {
     lines.push(`引擎推荐的最佳着：${m.bestSan}${m.bestCaptured ? `（吃${nm(m.bestCaptured)}）` : ''}`);
     lines.push(`推荐变化（引擎主变）：${pvText(fenBefore, m.bestLine)}`);
-  } else if (m.cls === 'best') {
+  } else if (m.uci === m.bestUci) {
     lines.push('这步就是引擎首选着法。');
     if (m.bestLine.length > 1) lines.push(`后续引擎主变：${pvText(fenBefore, m.bestLine)}`);
   }
@@ -50,7 +51,7 @@ export function moveFacts(game, analysis, mi) {
   const hs = (arr) => arr.map((h) => `${nm(h.piece)}(${h.square})被${h.attackers.map((a) => nm(a.split('@')[0]) + '(' + a.split('@')[1] + ')').join('、')}攻击，己方保护数 ${h.defenders}`).join('；');
   if (m.hangBefore.length) lines.push(`走之前，走棋方被攻击或可能被低价棋子交换的棋子（仅是候选风险，不代表必然丢子）：${hs(m.hangBefore)}`);
   if (m.hung.length) lines.push(`走之后，走棋方被攻击或可能被低价棋子交换的棋子（仅是候选风险，不代表必然丢子）：${hs(m.hung)}`);
-  if (m.cls !== 'best') {
+  if (m.uci !== m.bestUci) {
     lines.push(`主变前几步子力差的最低变化（走棋方视角，启发式指标，并非已证明的最终得失）：实际走法 ${m.playedDelta >= 0 ? '+' : ''}${m.playedDelta}，推荐走法 ${m.bestDelta >= 0 ? '+' : ''}${m.bestDelta}`);
   }
   if (m.tags.length) lines.push(`程序标记的候选问题类型（需结合主变核对）：${m.tags.map((t) => TAGS[t]).join('、')}`);
@@ -59,11 +60,15 @@ export function moveFacts(game, analysis, mi) {
   return lines.join('\n');
 }
 
-const STYLE = '输出格式（Markdown，总字数控制在 260 字以内）：\n**发生了什么**：一两句，具体点名棋子和格子。\n**为什么不好/为什么好**：基于事实说明具体的战术或局面原因。\n**更好的走法**：给出推荐着法及其主变前几步，说明它好在哪（若这步已是最佳着，说明它好在哪）。\n**下次这样想**：一条可执行的检查习惯（针对这类错误）。';
+const STYLE = '请用自然中文讲 120–200 字，不要套固定标题。先说这一步最关键的具体变化，再对比实战与推荐走法，最后给一条下次能用的检查习惯。只挑最重要的一两个事实，不要罗列所有数据；如果事实不足，就坦白说明。';
 
 export function explainMessages(game, analysis, mi) {
   const m = analysis.moves[mi];
-  const kind = m.cls === 'best' || m.cls === 'excellent' || m.cls === 'good' ? '这是一步不错的棋，请简要说明它好在哪、体现了什么思路。' : '这是学生的一步错棋，请讲解错在哪里。';
+  const kind = m.cls === 'book'
+    ? '这是开局库收录的谱招。请解释它在该局面的具体作用；若引擎推荐不同走法，应明确说明。'
+    : ['best', 'brilliant', 'great', 'excellent', 'good'].includes(m.cls)
+    ? '这是一步不错的棋，请简要说明它好在哪、体现了什么思路。'
+    : '这是学生的一步错棋，请讲解错在哪里。';
   return [
     { role: 'system', content: SYSTEM_PROMPT },
     { role: 'user', content: `${moveFacts(game, analysis, mi)}\n\n任务：${kind}\n${STYLE}` },
