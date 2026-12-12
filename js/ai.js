@@ -48,12 +48,12 @@ export function moveFacts(game, analysis, mi) {
     lines.push(`走完后对方的最佳应对（引擎主变）：${pvText(fenAfter, m.replyLine)}`);
   }
   const hs = (arr) => arr.map((h) => `${nm(h.piece)}(${h.square})被${h.attackers.map((a) => nm(a.split('@')[0]) + '(' + a.split('@')[1] + ')').join('、')}攻击，己方保护数 ${h.defenders}`).join('；');
-  if (m.hangBefore.length) lines.push(`走之前，学生已处于被攻击且保护不足的己方棋子：${hs(m.hangBefore)}`);
-  if (m.hung.length) lines.push(`走之后，学生被攻击且保护不足/价值吃亏的己方棋子：${hs(m.hung)}`);
+  if (m.hangBefore.length) lines.push(`走之前，走棋方被攻击或可能被低价棋子交换的棋子（仅是候选风险，不代表必然丢子）：${hs(m.hangBefore)}`);
+  if (m.hung.length) lines.push(`走之后，走棋方被攻击或可能被低价棋子交换的棋子（仅是候选风险，不代表必然丢子）：${hs(m.hung)}`);
   if (m.cls !== 'best') {
-    lines.push(`程序统计的子力变化（学生视角，交换结束后）：实际走法 ${m.playedDelta >= 0 ? '+' : ''}${m.playedDelta}，推荐走法 ${m.bestDelta >= 0 ? '+' : ''}${m.bestDelta}`);
+    lines.push(`主变前几步子力差的最低变化（走棋方视角，启发式指标，并非已证明的最终得失）：实际走法 ${m.playedDelta >= 0 ? '+' : ''}${m.playedDelta}，推荐走法 ${m.bestDelta >= 0 ? '+' : ''}${m.bestDelta}`);
   }
-  if (m.tags.length) lines.push(`程序识别的问题类型：${m.tags.map((t) => TAGS[t]).join('、')}`);
+  if (m.tags.length) lines.push(`程序标记的候选问题类型（需结合主变核对）：${m.tags.map((t) => TAGS[t]).join('、')}`);
   if (m.isMate) lines.push('这步棋将死了对方。');
   if (m.spent != null) lines.push(`这步用时约 ${m.spent} 秒，走后剩余 ${Math.round(m.left)} 秒。`);
   return lines.join('\n');
@@ -97,7 +97,7 @@ export function summaryMessages(game, analysis) {
   if (!crit.length) parts.push(color ? '学生这盘棋没有胜率损失≥10% 的严重错误。' : '这盘棋没有胜率损失≥10% 的严重错误。');
   crit.forEach((m, k) => {
     parts.push(`\n—— 关键错误 ${k + 1}（${SIDE[m.color]}第 ${m.moveNo} 回合，${PHASE_NAME[m.phase]}）——`);
-    parts.push(moveFacts(game, analysis, m.i).split('\n').slice(4).join('\n'));
+    parts.push(moveFacts(game, analysis, m.i).split('\n').slice(2).join('\n'));
   });
   const who = color ? `针对学生（${SIDE[color]}）` : '针对双方';
   return [

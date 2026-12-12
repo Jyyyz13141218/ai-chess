@@ -11,6 +11,7 @@ export const Q = {
   prog: null,
   partial: {},
   error: {},
+  cancelled: new Set(),
   listeners: new Set(),
   global: null,
 };
@@ -37,10 +38,26 @@ export function isQueued(id) {
 
 export function enqueue(game) {
   if (S.analyses[game.id]?.done || isQueued(game.id)) return;
+  Q.cancelled.delete(game.id);
   delete Q.error[game.id];
   Q.queue.push(game);
   notify();
   pump();
+}
+
+export function cancel(id) {
+  Q.queue = Q.queue.filter((game) => game.id !== id);
+  if (Q.running?.id === id) {
+    Q.cancelled.add(id);
+    Q.engine?.stop();
+  }
+  delete Q.partial[id];
+  delete Q.error[id];
+  notify();
+}
+
+export function cancelAll() {
+  for (const game of [...Q.queue, ...(Q.running ? [Q.running] : [])]) cancel(game.id);
 }
 
 async function pump() {
@@ -52,24 +69,31 @@ async function pump() {
   try {
     const res = await analyzeGame(game, getEngine(), {
       depth: settings.get().depth,
+      isCancelled: () => Q.cancelled.has(game.id),
       onProgress: (n, t, part) => {
+        if (Q.cancelled.has(game.id)) return;
         Q.partial[game.id] = part;
         Q.prog = { id: game.id, n, t };
         notify();
       },
     });
-    await db.put('analyses', res);
-    S.analyses[game.id] = res;
+    if (!Q.cancelled.has(game.id)) {
+      await db.put('analyses', res);
+      S.analyses[game.id] = res;
+    }
     delete Q.partial[game.id];
   } catch (e) {
-    console.error(e);
-    Q.error[game.id] = e.message || String(e);
+    if (!Q.cancelled.has(game.id)) {
+      console.error(e);
+      Q.error[game.id] = e.message || String(e);
+    }
     delete Q.partial[game.id];
     try {
       Q.engine && Q.engine.terminate();
     } catch {}
     Q.engine = null;
   }
+  Q.cancelled.delete(game.id);
   Q.running = null;
   Q.prog = null;
   notify();

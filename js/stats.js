@@ -25,7 +25,7 @@ function computeStats(games) {
   for (const g of analyzed) {
     const an = S.analyses[g.id];
     const color = g.userColor; // null 表示未指定身份，统计双方
-    const o = outcome(g);
+    const o = color ? outcome(g) : null;
     if (o) wdl[o]++;
 
     if (color) {
@@ -107,6 +107,7 @@ function computeStats(games) {
 function statsTextForAI(st) {
   const lines = [];
   lines.push(`已分析对局数：${st.count} 盘（总步数 ${st.totalMoves} 步）`);
+  if (st.count < 3) lines.push('样本不足 3 盘，以下错误类型只是线索，不能断定是反复出现的弱点。');
   if (st.avgAcc != null) lines.push(`平均准确率：${st.avgAcc}%`);
   lines.push(`战绩：${st.wdl.win} 胜 ${st.wdl.draw} 和 ${st.wdl.loss} 负`);
   lines.push(`错误汇总：漏着(??) ${st.totalBlunders} 次，失误(?) ${st.totalMistakes} 次，不准确(?!) ${st.totalInacc} 次`);
@@ -160,7 +161,7 @@ export async function renderStats(root) {
         <div class="page-head">
           <div>
             <h1>我的弱点画像</h1>
-            <p class="sub">基于已分析的 ${st.count} 盘对局，找出你反复丢分的关键模式</p>
+            <p class="sub">基于已分析的 ${st.count} 盘对局记录错误趋势${st.count < 3 ? '；建议至少分析 3 盘后再判断反复出现的弱点' : ''}</p>
           </div>
           <button id="diagBtn" class="btn primary" ${running ? 'disabled' : ''}>
             ${running ? '<span class="spin"></span> AI 诊断中…' : diag ? '✨ 重新生成 AI 训练计划' : '✨ 生成 AI 教练诊断'}
@@ -176,7 +177,7 @@ export async function renderStats(root) {
           <div class="kpi card">
             <span class="kpi-lbl">平均准确率</span>
             <strong class="kpi-val accent">${st.avgAcc ?? '-'}<small>%</small></strong>
-            <span class="kpi-sub">参考：800–1200 分常见 65%–78%</span>
+            <span class="kpi-sub">不同对局长度与引擎深度会影响数值</span>
           </div>
           <div class="kpi card">
             <span class="kpi-lbl">平均每盘漏着 (??)</span>
@@ -184,9 +185,9 @@ export async function renderStats(root) {
             <span class="kpi-sub">累计 ${st.totalBlunders} 次漏着 · ${st.totalMistakes} 次失误</span>
           </div>
           <div class="kpi card">
-            <span class="kpi-lbl">头号弱点</span>
-            <strong class="kpi-val sm">${st.tagList[0] ? esc(st.tagList[0].label.split('（')[0]) : '表现稳健'}</strong>
-            <span class="kpi-sub">${st.tagList[0] ? `出现 ${st.tagList[0].count} 次` : '暂未发现明显高频失误'}</span>
+            <span class="kpi-lbl">最多错误类型</span>
+            <strong class="kpi-val sm">${st.tagList[0] ? esc(st.tagList[0].label.split('（')[0]) : '暂无'}</strong>
+            <span class="kpi-sub">${st.tagList[0] ? `出现 ${st.tagList[0].count} 次${st.count < 3 ? ' · 样本较少' : ''}` : '暂未记录严重失误'}</span>
           </div>
         </section>
 

@@ -42,7 +42,7 @@ export function evalGraph(el, { wins, total, moves, cur, onSelect }) {
   hit.addEventListener('mousedown', (e) => {
     down = true;
     pick(e);
+    window.addEventListener('mouseup', () => (down = false), { once: true });
   });
   hit.addEventListener('mousemove', (e) => down && pick(e));
-  window.addEventListener('mouseup', () => (down = false), { once: true });
 }

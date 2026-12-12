@@ -2,7 +2,7 @@
 import { fetchChessCom, fetchLichess, fromPGN } from './importers.js';
 import { db, settings } from './storage.js';
 import { S, $, $$, esc, toast, fmtDate, TC_NAME, SRC_NAME, outcome, OUT_NAME } from './util.js';
-import { Q, enqueue, isQueued } from './queue.js';
+import { Q, enqueue, isQueued, cancel } from './queue.js';
 
 export const SAMPLE_PGN = `[Event "示例对局 · 意大利开局实战"]
 [Site "Chess.com"]
@@ -298,6 +298,7 @@ export async function renderHome(root) {
       b.addEventListener('click', async (e) => {
         e.stopPropagation();
         const id = b.dataset.del;
+        cancel(id);
         await db.del('games', id);
         await db.del('analyses', id);
         delete S.analyses[id];

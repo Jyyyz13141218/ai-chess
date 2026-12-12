@@ -50,12 +50,28 @@ async function fetchJSON(url, opts) {
 
 export async function fetchChessCom(username, max = 40) {
   const u = username.trim().toLowerCase();
-  const res = await fetchJSON(`https://api.chess.com/pub/player/${encodeURIComponent(u)}/games/archives`);
+  let res;
+  try {
+    res = await fetchJSON(`https://api.chess.com/pub/player/${encodeURIComponent(u)}/games/archives`);
+  } catch (error) {
+    if (/网络请求失败|HTTP 403/.test(error.message)) {
+      throw new Error('chess.com 暂时拒绝了当前网络的公开 API 请求。请稍后重试，或在 chess.com 下载 PGN 后使用「粘贴 PGN」导入。');
+    }
+    throw error;
+  }
   const { archives = [] } = await res.json();
   if (!archives.length) return [];
   const games = [];
   for (let i = archives.length - 1; i >= 0 && games.length < max && i >= archives.length - 4; i--) {
-    const r = await fetchJSON(archives[i]);
+    let r;
+    try {
+      r = await fetchJSON(archives[i]);
+    } catch (error) {
+      if (/网络请求失败|HTTP 403/.test(error.message)) {
+        throw new Error('chess.com 暂时拒绝了对局档案请求。请稍后重试，或下载 PGN 后使用「粘贴 PGN」导入。');
+      }
+      throw error;
+    }
     const data = await r.json();
     const list = (data.games || []).filter((g) => g.rules === 'chess' && g.pgn).reverse();
     games.push(...list);
@@ -118,7 +134,8 @@ export async function fetchLichess(username, max = 40) {
         userColor: userColorOf(white, black, u),
         username: u.toLowerCase(),
       };
-    });
+    })
+    .slice(0, max);
 }
 
 export function fromPGN(pgn, username = '') {

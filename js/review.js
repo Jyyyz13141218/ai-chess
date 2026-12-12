@@ -61,7 +61,19 @@ export async function renderReview(root, gameId, initPly = null) {
   let tab = 'move'; // 'move' | 'summary'
   let preview = null; // { kind: 'best'|'reply', baseFen, sans, fens, moves, idx }
   let aiAbort = null;
+  let aiRequest = 0;
+  let aiRollback = null;
   let streaming = { explain: null, summary: false, chat: false };
+
+  function beginAI() {
+    aiAbort?.abort();
+    aiRollback?.();
+    aiRollback = null;
+    aiAbort = new AbortController();
+    aiRequest++;
+    streaming = { explain: null, summary: false, chat: false };
+    return { signal: aiAbort.signal, request: aiRequest };
+  }
 
   const getAnalysis = () => S.analyses[game.id] || Q.partial[game.id] || null;
 
@@ -116,34 +128,45 @@ export async function renderReview(root, gameId, initPly = null) {
       return;
     }
     if (!force && an.explanations?.[mi]) return;
-    if (aiAbort) aiAbort.abort();
-    aiAbort = new AbortController();
+    const { signal, request } = beginAI();
     streaming.explain = mi;
     an.explanations = an.explanations || {};
+    const previous = an.explanations[mi] || '';
     an.explanations[mi] = '';
+    aiRollback = () => {
+      if (previous) an.explanations[mi] = previous;
+      else delete an.explanations[mi];
+    };
     renderCoachPanel();
     try {
       const full = await streamChat({
         apiKey: cfg.apiKey,
         model: cfg.model,
         messages: explainMessages(game, an, mi),
-        signal: aiAbort.signal,
+        signal,
         onToken: (_, txt) => {
+          if (request !== aiRequest) return;
           an.explanations[mi] = txt;
           const box = $('#aiExplainBody', root);
           if (box && cur - 1 === mi) box.innerHTML = md(txt) + '<span class="cursor"></span>';
         },
       });
-      an.explanations[mi] = full;
-      await saveAnalysis(an);
+      if (request === aiRequest) {
+        an.explanations[mi] = full;
+        aiRollback = null;
+        await saveAnalysis(an);
+      }
     } catch (e) {
-      if (e.name !== 'AbortError') {
-        delete an.explanations[mi];
-        toast(e.message || 'AI 讲解失败', 4500);
+      if (request === aiRequest) {
+        aiRollback?.();
+        aiRollback = null;
+        if (e.name !== 'AbortError') toast(e.message || 'AI 讲解失败', 4500);
       }
     } finally {
-      streaming.explain = null;
-      renderCoachPanel();
+      if (request === aiRequest) {
+        streaming.explain = null;
+        renderCoachPanel();
+      }
     }
   }
 
@@ -153,33 +176,41 @@ export async function renderReview(root, gameId, initPly = null) {
     const cfg = settings.get();
     if (!cfg.apiKey) return toast('请先在「设置」中填入 DeepSeek API Key');
     if (!force && an.summary) return;
-    if (aiAbort) aiAbort.abort();
-    aiAbort = new AbortController();
+    const { signal, request } = beginAI();
     streaming.summary = true;
+    const previous = an.summary || '';
     an.summary = '';
+    aiRollback = () => { an.summary = previous; };
     renderCoachPanel();
     try {
       const full = await streamChat({
         apiKey: cfg.apiKey,
         model: cfg.model,
         messages: summaryMessages(game, an),
-        signal: aiAbort.signal,
+        signal,
         onToken: (_, txt) => {
+          if (request !== aiRequest) return;
           an.summary = txt;
           const box = $('#aiSummaryBody', root);
           if (box && tab === 'summary') box.innerHTML = md(txt) + '<span class="cursor"></span>';
         },
       });
-      an.summary = full;
-      await saveAnalysis(an);
+      if (request === aiRequest) {
+        an.summary = full;
+        aiRollback = null;
+        await saveAnalysis(an);
+      }
     } catch (e) {
-      if (e.name !== 'AbortError') {
-        an.summary = '';
-        toast(e.message || '生成总结失败', 4500);
+      if (request === aiRequest) {
+        aiRollback?.();
+        aiRollback = null;
+        if (e.name !== 'AbortError') toast(e.message || '生成总结失败', 4500);
       }
     } finally {
-      streaming.summary = false;
-      renderCoachPanel();
+      if (request === aiRequest) {
+        streaming.summary = false;
+        renderCoachPanel();
+      }
     }
   }
 
@@ -190,14 +221,14 @@ export async function renderReview(root, gameId, initPly = null) {
     if (!cfg.apiKey) return toast('请先在「设置」中填入 DeepSeek API Key');
     const q = question.trim();
     if (!q) return;
-    if (aiAbort) aiAbort.abort();
-    aiAbort = new AbortController();
+    const { signal, request } = beginAI();
     an.chats = an.chats || {};
     an.chats[mi] = an.chats[mi] || [];
     const history = [...an.chats[mi]];
     an.chats[mi].push({ role: 'user', content: q });
     an.chats[mi].push({ role: 'assistant', content: '' });
     const ansIdx = an.chats[mi].length - 1;
+    aiRollback = () => { an.chats[mi].splice(ansIdx - 1, 2); };
     streaming.chat = true;
     renderCoachPanel();
     try {
@@ -205,8 +236,9 @@ export async function renderReview(root, gameId, initPly = null) {
         apiKey: cfg.apiKey,
         model: cfg.model,
         messages: chatMessages(game, an, mi, history, q),
-        signal: aiAbort.signal,
+        signal,
         onToken: (_, txt) => {
+          if (request !== aiRequest) return;
           an.chats[mi][ansIdx].content = txt;
           const el = $('#chatStream', root);
           if (el) {
@@ -216,16 +248,22 @@ export async function renderReview(root, gameId, initPly = null) {
           }
         },
       });
-      an.chats[mi][ansIdx].content = full;
-      await saveAnalysis(an);
+      if (request === aiRequest) {
+        an.chats[mi][ansIdx].content = full;
+        aiRollback = null;
+        await saveAnalysis(an);
+      }
     } catch (e) {
-      if (e.name !== 'AbortError') {
-        an.chats[mi].pop();
-        toast(e.message || '追问失败', 4500);
+      if (request === aiRequest) {
+        aiRollback?.();
+        aiRollback = null;
+        if (e.name !== 'AbortError') toast(e.message || '追问失败', 4500);
       }
     } finally {
-      streaming.chat = false;
-      renderCoachPanel();
+      if (request === aiRequest) {
+        streaming.chat = false;
+        renderCoachPanel();
+      }
     }
   }
 
@@ -825,6 +863,8 @@ export async function renderReview(root, gameId, initPly = null) {
   return () => {
     window.removeEventListener('keydown', onKey);
     Q.listeners.delete(onQ);
-    if (aiAbort) aiAbort.abort();
+    aiRequest++;
+    aiAbort?.abort();
+    aiRollback?.();
   };
 }

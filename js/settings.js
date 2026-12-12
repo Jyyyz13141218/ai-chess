@@ -2,6 +2,7 @@
 import { db, settings } from './storage.js';
 import { streamChat } from './ai.js';
 import { S, $, $$, esc, toast } from './util.js';
+import { cancelAll } from './queue.js';
 
 const THEMES = [
   { id: 'green', name: '经典翠绿', l: '#ebecd0', d: '#739552' },
@@ -21,7 +22,7 @@ export async function renderSettings(root) {
         <div class="page-head">
           <div>
             <h1>设置</h1>
-            <p class="sub">所有配置与 API Key 仅保存在你的本地浏览器中，不会上传到任何第三方服务器。</p>
+            <p class="sub">API Key 只保存在当前浏览器；使用 AI 功能时，浏览器会将 Key 和棋局事实发送给 DeepSeek。</p>
           </div>
         </div>
 
@@ -109,9 +110,10 @@ export async function renderSettings(root) {
       </div>
     `;
 
-    $('#toggleKey', root).addEventListener('click', () => {
+    $('#toggleKey', root).addEventListener('click', (event) => {
       showKey = !showKey;
-      paint();
+      $('#apiKey', root).type = showKey ? 'text' : 'password';
+      event.currentTarget.textContent = showKey ? '隐藏' : '显示';
     });
 
     $('#depthRange', root).addEventListener('input', (e) => {
@@ -123,7 +125,7 @@ export async function renderSettings(root) {
         const th = b.dataset.theme;
         settings.set({ boardTheme: th });
         document.body.dataset.board = th;
-        paint();
+        $$('.theme-card', root).forEach((card) => card.classList.toggle('active', card.dataset.theme === th));
         toast('已切换棋盘配色');
       })
     );
@@ -167,6 +169,7 @@ export async function renderSettings(root) {
     });
 
     $('#clearAnalyses', root).addEventListener('click', async () => {
+      cancelAll();
       await db.clear('analyses');
       S.analyses = {};
       localStorage.removeItem('qiwu.statsDiag');
@@ -174,6 +177,7 @@ export async function renderSettings(root) {
     });
 
     $('#clearAll', root).addEventListener('click', async () => {
+      cancelAll();
       await db.clear('analyses');
       await db.clear('games');
       S.analyses = {};
